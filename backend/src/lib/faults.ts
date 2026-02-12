@@ -20,6 +20,7 @@ export interface Fault {
   entityId: string | null;
   summary: string;
   explanation: string;
+  solution: string;
   userId: string | null;
   userName: string | null;
   detectedAt: string;
@@ -45,6 +46,32 @@ interface FaultFilters {
   to?: Date;
   userId?: string;
   type?: FaultType;
+}
+
+/** Generate a suggested solution for a fault (rule-based). */
+function getSuggestedSolution(fault: Omit<Fault, "solution">): string {
+  const shortage = typeof fault.metadata.shortage === "number" ? fault.metadata.shortage : 0;
+  const invNo = fault.metadata.invoiceNo as string | undefined;
+  const diff = typeof fault.metadata.diff === "number" ? fault.metadata.diff : 0;
+  const variance = typeof fault.metadata.variance === "number" ? fault.metadata.variance : 0;
+  switch (fault.type) {
+    case "MISSING_PAYMENT":
+      return `Record the remaining ${formatCurrency(shortage)} against invoice ${invNo ?? "this invoice"} via Payments → Add payment. Once the full amount is recorded, the fault will clear.`;
+    case "PAID_WITHOUT_RECORD":
+      return `Add a payment of ${formatCurrency(shortage)} for invoice ${invNo ?? "this invoice"} via Payments so the record matches the PAID status. Go to the invoice and use "Add payment" or visit Payments.`;
+    case "EDITED_INVOICE":
+      return `Review the invoice changes in the audit log. If the edit was a mistake, correct the invoice; otherwise document the reason for the change for compliance.`;
+    case "INVENTORY_MISMATCH":
+      return diff > 0
+        ? `Reconcile stock: either add a stock adjustment (Inventory) to deduct ${Math.abs(diff)} units, or verify that all billed items were correctly deducted when the invoice was created.`
+        : `Reconcile stock: add a stock adjustment to reflect the extra ${Math.abs(diff)} units deducted, or verify billed quantity vs. stock movements.`;
+    case "DAILY_CLOSING_SHORTAGE":
+      return `Verify the actual cash count for that day. If the shortage is correct, document it in Daily Closing. Investigate cause (e.g. unrecorded payment, refund, or counting error) and correct records if needed.`;
+    case "DAILY_CLOSING_EXCESS":
+      return `Verify the actual cash count. If the excess is correct, document it. Consider depositing the excess and ensuring all payments for the day are recorded.`;
+    default:
+      return `Review the details above and take corrective action in the relevant module (Invoices, Payments, Inventory, or Daily Closing).`;
+  }
 }
 
 export async function detectFaults(filters: FaultFilters): Promise<Fault[]> {
@@ -94,10 +121,10 @@ export async function detectFaults(filters: FaultFilters): Promise<Fault[]> {
           const explanation = isNoPayment
             ? `Invoice ${inv.invoiceNo} marked ${inv.status} without any payment recorded at ${time}.`
             : `Invoice ${inv.invoiceNo} marked ${inv.status} with only ${formatCurrency(paid)} recorded; ${formatCurrency(shortage)} missing.`;
-          faults.push({
+          const faultPayload = {
             id: `fault-${outletId}-inv-${inv.id}`,
             type: faultType,
-            severity: isNoPayment ? "HIGH" : "MEDIUM",
+            severity: (isNoPayment ? "HIGH" : "MEDIUM") as FaultSeverity,
             outletId,
             outletName,
             entityType: "Invoice",
@@ -108,7 +135,8 @@ export async function detectFaults(filters: FaultFilters): Promise<Fault[]> {
             userName: inv.createdBy?.name ?? null,
             detectedAt: inv.updatedAt.toISOString(),
             metadata: { invoiceNo: inv.invoiceNo, total, paid, shortage },
-          });
+          };
+          faults.push({ ...faultPayload, solution: getSuggestedSolution(faultPayload) });
         }
       }
     }
@@ -147,10 +175,10 @@ export async function detectFaults(filters: FaultFilters): Promise<Fault[]> {
             // ignore
           }
           const time = formatTime(log.createdAt);
-          faults.push({
+          const editPayload = {
             id: `fault-${outletId}-audit-${log.id}`,
-            type: "EDITED_INVOICE",
-            severity: "MEDIUM",
+            type: "EDITED_INVOICE" as const,
+            severity: "MEDIUM" as FaultSeverity,
             outletId,
             outletName,
             entityType: "Invoice",
@@ -161,7 +189,8 @@ export async function detectFaults(filters: FaultFilters): Promise<Fault[]> {
             userName: log.user?.name ?? null,
             detectedAt: log.createdAt.toISOString(),
             metadata: { invoiceNo, auditLogId: log.id, oldData: oldD },
-          });
+          };
+          faults.push({ ...editPayload, solution: getSuggestedSolution(editPayload) });
         } catch {
           // skip malformed log
         }
@@ -201,10 +230,10 @@ export async function detectFaults(filters: FaultFilters): Promise<Fault[]> {
         const movedQty = Math.abs(moved._sum.quantity ?? 0);
         const diff = billedQty - movedQty;
         if (Math.abs(diff) > 0) {
-          faults.push({
+          const invPayload = {
             id: `fault-${outletId}-prod-${prod.id}`,
-            type: "INVENTORY_MISMATCH",
-            severity: diff > 0 ? "HIGH" : "MEDIUM",
+            type: "INVENTORY_MISMATCH" as const,
+            severity: (diff > 0 ? "HIGH" : "MEDIUM") as FaultSeverity,
             outletId,
             outletName,
             entityType: "Product",
@@ -215,7 +244,8 @@ export async function detectFaults(filters: FaultFilters): Promise<Fault[]> {
             userName: null,
             detectedAt: new Date().toISOString(),
             metadata: { productName: prod.name, billedQty, movedQty, diff },
-          });
+          };
+          faults.push({ ...invPayload, solution: getSuggestedSolution(invPayload) });
         }
       }
     }
@@ -248,10 +278,10 @@ export async function detectFaults(filters: FaultFilters): Promise<Fault[]> {
           v < 0
             ? `Likely cause: Actual cash (${formatCurrency(c.actualCash)}) is less than expected (${formatCurrency(c.expectedCash)}).`
             : `Likely cause: Actual cash (${formatCurrency(c.actualCash)}) exceeds expected (${formatCurrency(c.expectedCash)}).`;
-        faults.push({
+        const closingPayload = {
           id: `fault-${outletId}-closing-${c.id}`,
           type: faultType,
-          severity: v < 0 ? "HIGH" : "MEDIUM",
+          severity: (v < 0 ? "HIGH" : "MEDIUM") as FaultSeverity,
           outletId,
           outletName,
           entityType: "DailyClosing",
@@ -267,7 +297,8 @@ export async function detectFaults(filters: FaultFilters): Promise<Fault[]> {
             actualCash: Number(c.actualCash),
             variance: v,
           },
-        });
+        };
+        faults.push({ ...closingPayload, solution: getSuggestedSolution(closingPayload) });
       }
     }
   }

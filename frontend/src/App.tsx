@@ -12,8 +12,13 @@ import Products from "./pages/Products";
 import Inventory from "./pages/Inventory";
 import Outlets from "./pages/Outlets";
 import DailyClosing from "./pages/DailyClosing";
-import Reports from "./pages/Reports";
+import ReportingAnalytics from "./pages/ReportingAnalytics";
+import Analytics from "./pages/Analytics";
+import Predictions from "./pages/Predictions";
+import DecisionSupport from "./pages/DecisionSupport";
+import Benchmarks from "./pages/Benchmarks";
 import Faults from "./pages/Faults";
+import Notifications from "./pages/Notifications";
 import Settings from "./pages/Settings";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -125,7 +130,39 @@ export default function App() {
         path="/reports"
         element={
           <ProtectedRoute>
-            <Reports />
+            <ReportingAnalytics />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/analytics"
+        element={
+          <ProtectedRoute>
+            <Analytics />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/predictions"
+        element={
+          <ProtectedRoute>
+            <Predictions />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/decision-support"
+        element={
+          <ProtectedRoute>
+            <DecisionSupport />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/benchmarks"
+        element={
+          <ProtectedRoute>
+            <Benchmarks />
           </ProtectedRoute>
         }
       />
@@ -134,6 +171,14 @@ export default function App() {
         element={
           <ProtectedRoute>
             <Faults />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/notifications"
+        element={
+          <ProtectedRoute>
+            <Notifications />
           </ProtectedRoute>
         }
       />

@@ -81,3 +81,38 @@ inventoryRouter.get(
     res.json({ items: result, period: { from, to } });
   }
 );
+
+// Daily consumption (quantity sold per day) for graphs
+inventoryRouter.get(
+  "/consumption",
+  query("from").optional().isISO8601(),
+  query("to").optional().isISO8601(),
+  async (req: AuthRequest, res) => {
+    const outletId = await getOutletId(req.user!.userId, req);
+    if (!outletId) return res.status(400).json({ error: "No outlet assigned" });
+    const from = req.query.from ? new Date(req.query.from as string) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const to = req.query.to ? new Date(req.query.to as string) : new Date();
+    const items = await prisma.invoiceItem.findMany({
+      where: {
+        invoice: {
+          outletId,
+          status: { in: ["PAID", "PARTIAL"] },
+          createdAt: { gte: from, lte: to },
+        },
+      },
+      select: { quantity: true, productId: true, invoice: { select: { createdAt: true } } },
+    });
+    const byDay: Record<string, number> = {};
+    const byDayProduct: Record<string, Record<string, number>> = {};
+    for (const item of items) {
+      const d = item.invoice.createdAt.toISOString().slice(0, 10);
+      byDay[d] = (byDay[d] ?? 0) + item.quantity;
+      if (!byDayProduct[d]) byDayProduct[d] = {};
+      byDayProduct[d][item.productId] = (byDayProduct[d][item.productId] ?? 0) + item.quantity;
+    }
+    const daily = Object.entries(byDay)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, quantity]) => ({ date, quantity }));
+    res.json({ daily, from: from.toISOString(), to: to.toISOString() });
+  }
+);

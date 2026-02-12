@@ -200,3 +200,128 @@ ${salesByOutlet.map((o) => `${o.name}: ₹${o.sales.toLocaleString("en-IN")}`).j
 
   return { text: parts.join("\n\n"), data };
 }
+
+/** Build a short predictions summary for AI chat when user is on Predictions page. */
+export async function getPredictionsContext(userId: string, req?: Request): Promise<string> {
+  const outletId = await getOutletId(userId, req);
+  if (!outletId) return "";
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { company: { include: { outlets: true } } },
+  });
+  const outlets = user?.company?.outlets ?? [];
+  const parts: string[] = ["## Predictions & forecasts (use this to answer prediction-related questions)"];
+
+  const daysBack = 60;
+  const from = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000);
+  from.setHours(0, 0, 0, 0);
+
+  const invoices = await prisma.invoice.findMany({
+    where: {
+      outletId,
+      status: { in: ["PAID", "PARTIAL"] },
+      createdAt: { gte: from },
+    },
+    select: { total: true, createdAt: true },
+  });
+
+  const byDay: Record<string, number> = {};
+  for (const inv of invoices) {
+    const d = inv.createdAt.toISOString().slice(0, 10);
+    byDay[d] = (byDay[d] ?? 0) + toNum(inv.total);
+  }
+  const sortedDays = Object.entries(byDay).sort(([a], [b]) => a.localeCompare(b));
+  const values = sortedDays.map(([, v]) => v);
+  const avgDaily = values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+  const next7Predicted = Math.round(avgDaily * 7);
+  const last7Total = values.slice(-7).reduce((a, b) => a + b, 0);
+  parts.push(`- Future sales: Last 7 days total ₹${last7Total.toLocaleString("en-IN")}; predicted next 7 days (avg-based): ~₹${next7Predicted.toLocaleString("en-IN")}.`);
+
+  const items = await prisma.invoiceItem.findMany({
+    where: {
+      invoice: { outletId, status: { in: ["PAID", "PARTIAL"] }, createdAt: { gte: from } },
+    },
+    select: { productId: true, quantity: true },
+  });
+  const products = await prisma.product.findMany({
+    where: { outletId },
+    select: { id: true, name: true, unit: true, lowStockThreshold: true },
+  });
+  const stockItems = await prisma.stockItem.findMany({
+    where: { outletId },
+    select: { productId: true, quantity: true },
+  });
+  const stockByProduct = new Map(stockItems.map((s) => [s.productId, s.quantity]));
+  const consumed: Record<string, number> = {};
+  for (const item of items) consumed[item.productId] = (consumed[item.productId] ?? 0) + item.quantity;
+  const forecastRows: string[] = [];
+  for (const p of products) {
+    const currentStock = stockByProduct.get(p.productId) ?? 0;
+    const totalConsumed = consumed[p.productId] ?? 0;
+    const avgDailyConsumption = totalConsumed / Math.max(1, daysBack);
+    const needed = Math.max(0, Math.ceil(avgDailyConsumption * 14 - currentStock));
+    const lowThreshold = p.lowStockThreshold ?? 5;
+    const suggestedOrder = needed > 0 ? needed : (currentStock <= lowThreshold ? lowThreshold - currentStock : 0);
+    if (suggestedOrder > 0) forecastRows.push(`${p.name}: +${suggestedOrder} ${p.unit}`);
+  }
+  if (forecastRows.length > 0) parts.push(`- Inventory suggested reorder: ${forecastRows.slice(0, 8).join("; ")}.`);
+
+  const byHour: Record<number, number> = {};
+  for (let h = 0; h < 24; h++) byHour[h] = 0;
+  const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  for (const inv of invoices) {
+    if (inv.createdAt >= monthAgo) byHour[inv.createdAt.getHours()] += toNum(inv.total);
+  }
+  const peakHours = Object.entries(byHour)
+    .map(([h, sales]) => ({ hour: Number(h), sales }))
+    .filter((x) => x.sales > 0)
+    .sort((a, b) => b.sales - a.sales)
+    .slice(0, 5)
+    .map((x) => `${x.hour.toString().padStart(2, "0")}:00`);
+  if (peakHours.length > 0) parts.push(`- Peak business hours (last 30 days): ${peakHours.join(", ")}.`);
+
+  const closings = await prisma.dailyClosing.findMany({
+    where: { outletId, date: { gte: monthAgo } },
+    select: { variance: true },
+  });
+  const varianceCount = closings.filter((c) => Math.abs(toNum(c.variance)) > 0.01).length;
+  const edits = await prisma.auditLog.count({
+    where: { outletId, entity: "Invoice", action: "UPDATE", createdAt: { gte: monthAgo } },
+  });
+  let riskLevel = "LOW";
+  if (varianceCount / Math.max(1, closings.length) > 0.2 || edits > 10) riskLevel = "HIGH";
+  else if (varianceCount > 0 || edits > 3) riskLevel = "MEDIUM";
+  parts.push(`- Cash mismatch risk: ${riskLevel}. ${varianceCount} days with variance, ${edits} invoice edits in last 30 days. Recommendation: ${riskLevel === "HIGH" ? "Reconcile daily and verify payments." : riskLevel === "MEDIUM" ? "Ensure payments recorded before closing." : "Continue recording payments promptly."}`);
+
+  if (outlets.length > 1) {
+    const recentStart = new Date();
+    recentStart.setDate(recentStart.getDate() - 30);
+    recentStart.setHours(0, 0, 0, 0);
+    const previousEnd = new Date(recentStart);
+    previousEnd.setDate(previousEnd.getDate() - 1);
+    const previousStart = new Date(previousEnd);
+    previousStart.setDate(previousStart.getDate() - 30);
+    const trendLines: string[] = [];
+    for (const o of outlets) {
+      const [recent, previous] = await Promise.all([
+        prisma.invoice.aggregate({
+          where: { outletId: o.id, status: { in: ["PAID", "PARTIAL"] }, createdAt: { gte: recentStart } },
+          _sum: { total: true },
+        }),
+        prisma.invoice.aggregate({
+          where: { outletId: o.id, status: { in: ["PAID", "PARTIAL"] }, createdAt: { gte: previousStart, lte: previousEnd } },
+          _sum: { total: true },
+        }),
+      ]);
+      const recentSales = toNum(recent._sum.total);
+      const previousSales = toNum(previous._sum.total);
+      const changePercent = previousSales > 0 ? ((recentSales - previousSales) / previousSales) * 100 : (recentSales > 0 ? 100 : 0);
+      const trend = changePercent > 5 ? "growth" : changePercent < -5 ? "decline" : "stable";
+      trendLines.push(`${o.name}: ${changePercent > 0 ? "+" : ""}${changePercent.toFixed(1)}% (${trend})`);
+    }
+    parts.push(`- Outlet trends (last 30d vs previous 30d): ${trendLines.join("; ")}.`);
+  }
+
+  return parts.join("\n");
+}

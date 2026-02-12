@@ -48,14 +48,22 @@ export default function Reports() {
   return (
     <Layout>
       <div className="p-8">
-        <div className="flex justify-between items-center mb-6">
+        <div className="flex justify-between items-center mb-6 flex-wrap gap-2">
           <h1 className="text-2xl font-bold text-slate-800">Sales Report</h1>
-          <Link
-            to="/invoices"
-            className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 font-medium hover:bg-slate-50"
-          >
-            View Invoices
-          </Link>
+          <div className="flex gap-2">
+            <Link
+              to="/analytics"
+              className="px-4 py-2 rounded-lg bg-brand-600 text-white font-medium hover:bg-brand-500"
+            >
+              Charts &amp; Analytics
+            </Link>
+            <Link
+              to="/invoices"
+              className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 font-medium hover:bg-slate-50"
+            >
+              View Invoices
+            </Link>
+          </div>
         </div>
         <div className="mb-6 flex flex-wrap gap-4 items-end">
           <div>

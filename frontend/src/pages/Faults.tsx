@@ -22,6 +22,7 @@ interface Fault {
   entityId: string | null;
   summary: string;
   explanation: string;
+  solution: string;
   userId: string | null;
   userName: string | null;
   detectedAt: string;
@@ -192,6 +193,12 @@ export default function Faults() {
                 </div>
                 <p className="font-medium text-slate-800 mb-1">{f.summary}</p>
                 <p className="text-sm text-slate-600">{f.explanation}</p>
+                {f.solution && (
+                  <div className="mt-3 p-3 rounded-lg bg-emerald-50 border border-emerald-200">
+                    <p className="text-xs font-semibold text-emerald-800 uppercase tracking-wide mb-1">Suggested solution</p>
+                    <p className="text-sm text-emerald-900">{f.solution}</p>
+                  </div>
+                )}
                 {f.entityType === "Invoice" && f.entityId && (
                   <Link
                     to={`/invoices/${f.entityId}`}

@@ -5,6 +5,7 @@ import { getOutletId } from "../lib/outlet.js";
 import { authenticate, requireRole, type AuthRequest } from "../middleware/auth.js";
 import { logAudit } from "../lib/audit.js";
 import { isDayLocked } from "../lib/closedDays.js";
+import { sendDailyClosingNotification } from "../lib/notifications.js";
 
 export const dailyClosingRouter = Router();
 
@@ -146,6 +147,15 @@ dailyClosingRouter.post(
       newData: { date: closing.date, expectedCash: closing.expectedCash, actualCash: closing.actualCash },
       ipAddress: (req as { ip?: string }).ip ?? req.socket?.remoteAddress,
     });
+    // Optional: send daily closing notification when NOTIFICATION_EMAIL is set
+    prisma.dailyClosing
+      .findUnique({
+        where: { id: closing.id },
+        include: { outlet: { select: { name: true } } },
+      })
+      .then((withOutlet) => {
+        if (withOutlet) sendDailyClosingNotification(withOutlet).catch((e) => console.error("[DailyClosing] notification error:", e));
+      });
     res.json(closing);
   }
 );

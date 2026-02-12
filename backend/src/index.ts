@@ -18,6 +18,10 @@ import { staffReportsRouter } from "./routes/staffReports.js";
 import { faultsRouter } from "./routes/faults.js";
 import { guardRouter } from "./routes/guard.js";
 import { aiRouter } from "./routes/ai.js";
+import { predictionsRouter } from "./routes/predictions.js";
+import { decisionSupportRouter } from "./routes/decisionSupport.js";
+import { benchmarksRouter } from "./routes/benchmarks.js";
+import { notificationsRouter } from "./routes/notifications.js";
 import { prisma } from "./lib/prisma.js";
 import { detectFaults } from "./lib/faults.js";
 
@@ -50,6 +54,10 @@ app.use("/api/staff-reports", staffReportsRouter);
 app.use("/api/faults", faultsRouter);
 app.use("/api/guard", guardRouter);
 app.use("/api/ai", aiRouter);
+app.use("/api/predictions", predictionsRouter);
+app.use("/api/decision-support", decisionSupportRouter);
+app.use("/api/benchmarks", benchmarksRouter);
+app.use("/api/notifications", notificationsRouter);
 
 // Continuous background validation (every 10 minutes)
 const GUARD_INTERVAL_MS = 10 * 60 * 1000;

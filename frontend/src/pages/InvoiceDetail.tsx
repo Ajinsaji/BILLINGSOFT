@@ -18,7 +18,7 @@ interface InvoiceDetailData {
   total: string;
   dueDate?: string | null;
   createdAt: string;
-  customer?: { name: string; phone?: string } | null;
+  customer?: { name: string; phone?: string; email?: string } | null;
   items: { product: { name: string }; quantity: number; unitPrice: string; total: string }[];
   payments: { id: string; amount: string; mode: string; createdAt: string }[];
 }
@@ -29,6 +29,7 @@ export default function InvoiceDetail() {
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState("CASH");
   const [loading, setLoading] = useState(false);
+  const [sendLoading, setSendLoading] = useState<"email" | "sms" | null>(null);
   const { getHeaders } = useAuth();
 
   useEffect(() => {
@@ -73,6 +74,44 @@ export default function InvoiceDetail() {
 
   const handlePrint = () => window.print();
 
+  const sendInvoiceEmail = async () => {
+    if (!invoice?.id) return;
+    setSendLoading("email");
+    try {
+      const res = await fetchWithAuth("/api/notifications/send-invoice-email", {
+        method: "POST",
+        headers: { ...getHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ invoiceId: invoice.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to send email");
+      alert("Invoice sent by email to " + (data.to || "customer"));
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Failed to send email");
+    } finally {
+      setSendLoading(null);
+    }
+  };
+
+  const sendInvoiceSms = async () => {
+    if (!invoice?.id) return;
+    setSendLoading("sms");
+    try {
+      const res = await fetchWithAuth("/api/notifications/send-invoice-sms", {
+        method: "POST",
+        headers: { ...getHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ invoiceId: invoice.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to send SMS");
+      alert("Invoice sent by SMS to " + (data.to || "customer"));
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Failed to send SMS");
+    } finally {
+      setSendLoading(null);
+    }
+  };
+
   if (!invoice) {
     return (
       <Layout>
@@ -98,13 +137,31 @@ export default function InvoiceDetail() {
           <Link to="/invoices" className="text-brand-600 hover:underline">
             ← Back to Invoices
           </Link>
-          <div className="flex gap-2 print:hidden">
+          <div className="flex gap-2 flex-wrap print:hidden">
             <button
               onClick={handlePrint}
               className="px-4 py-2 rounded-lg bg-brand-600 text-white hover:bg-brand-500"
             >
               Print / Save as PDF
             </button>
+            {invoice.customer?.email && (
+              <button
+                onClick={sendInvoiceEmail}
+                disabled={!!sendLoading}
+                className="px-4 py-2 rounded-lg bg-slate-600 text-white hover:bg-slate-500 disabled:opacity-50"
+              >
+                {sendLoading === "email" ? "Sending…" : "Send by email"}
+              </button>
+            )}
+            {invoice.customer?.phone && (
+              <button
+                onClick={sendInvoiceSms}
+                disabled={!!sendLoading}
+                className="px-4 py-2 rounded-lg bg-slate-600 text-white hover:bg-slate-500 disabled:opacity-50"
+              >
+                {sendLoading === "sms" ? "Sending…" : "Send by SMS"}
+              </button>
+            )}
           </div>
         </div>
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">

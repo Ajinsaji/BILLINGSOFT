@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { getOutletId } from "../lib/outlet.js";
 import { authenticate, type AuthRequest } from "../middleware/auth.js";
 import { chat, buildAIContext } from "../lib/ai.js";
+import { getPredictionsContext } from "../lib/aiContext.js";
 import { ruleBasedResponse } from "../lib/aiRuleBased.js";
 import { logAudit } from "../lib/audit.js";
 import { checkStockForInvoice } from "../lib/guard.js";
@@ -19,11 +20,16 @@ aiRouter.post(
   body("history").optional().isArray(),
   body("history.*.role").optional().isIn(["user", "assistant"]),
   body("history.*.content").optional().isString(),
+  body("contextHint").optional().isIn(["predictions"]),
   async (req: AuthRequest, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
-    const { message, history = [] } = req.body;
-    const context = await buildAIContext(req.user!.userId, req);
+    const { message, history = [], contextHint } = req.body;
+    let context = await buildAIContext(req.user!.userId, req);
+    if (contextHint === "predictions") {
+      const predictionsText = await getPredictionsContext(req.user!.userId, req);
+      if (predictionsText) context = { ...context, text: context.text + "\n\n" + predictionsText };
+    }
     try {
       let result;
       if (process.env.OPENAI_API_KEY) {

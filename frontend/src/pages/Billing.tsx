@@ -16,6 +16,8 @@ interface Product {
 interface Customer {
   id: string;
   name: string;
+  phone?: string | null;
+  email?: string | null;
 }
 
 interface CartItem {
@@ -32,6 +34,13 @@ export default function Billing() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerId, setCustomerId] = useState("");
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [showCustomerSuggestions, setShowCustomerSuggestions] = useState(false);
+  const [newCustomerForm, setNewCustomerForm] = useState<{
+    name: string;
+    phone: string;
+    email: string;
+  } | null>(null);
   const [discount, setDiscount] = useState(0);
   const [surcharge, setSurcharge] = useState(0);
   const [dueDate, setDueDate] = useState("");
@@ -46,6 +55,20 @@ export default function Billing() {
   const filteredProducts = productSearch.trim()
     ? products.filter((p) => p.name.toLowerCase().includes(productSearch.toLowerCase()))
     : products;
+
+  const selectedCustomer = customerId ? customers.find((c) => c.id === customerId) : null;
+  const customerSuggestions = customerQuery.trim()
+    ? customers.filter((c) => {
+        const q = customerQuery.trim().toLowerCase();
+        const name = c.name.toLowerCase();
+        const phone = (c.phone ?? "").toLowerCase();
+        const email = (c.email ?? "").toLowerCase();
+        return name.includes(q) || phone.includes(q) || email.includes(q);
+      })
+    : [];
+  const canAddNewCustomer =
+    newCustomerForm ||
+    (customerQuery.trim().length > 0 && !customerSuggestions.some((c) => c.name.toLowerCase() === customerQuery.trim().toLowerCase()));
 
   useEffect(() => {
     Promise.all([
@@ -117,6 +140,21 @@ export default function Billing() {
   const subtotal = cart.reduce((s, c) => s + c.total, 0);
   const total = subtotal - discount + surcharge;
 
+  const createCustomer = async (name: string, phone: string, email: string) => {
+    const res = await fetchWithAuth("/api/customers", {
+      method: "POST",
+      headers: { ...getHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name.trim(), phone: phone.trim() || undefined, email: email.trim() || undefined }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to create customer");
+    setCustomers((prev) => [...prev, { id: data.id, name: data.name, phone: data.phone, email: data.email }]);
+    setCustomerId(data.id);
+    setCustomerQuery(data.name);
+    setNewCustomerForm(null);
+    setShowCustomerSuggestions(false);
+  };
+
   const createInvoice = async () => {
     if (cart.length === 0) return;
     setLoading(true);
@@ -124,7 +162,7 @@ export default function Billing() {
     try {
       const res = await fetchWithAuth("/api/invoices", {
         method: "POST",
-        headers: getHeaders(),
+        headers: { ...getHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify({
           customerId: customerId || undefined,
           items: cart.map((c) => ({ productId: c.productId, quantity: c.quantity })),
@@ -140,6 +178,8 @@ export default function Billing() {
       setCreatedInvoiceId(data.id);
       setCart([]);
       setCustomerId("");
+      setCustomerQuery("");
+      setNewCustomerForm(null);
       setDiscount(0);
       setSurcharge(0);
       setDueDate("");
@@ -221,16 +261,145 @@ export default function Billing() {
           <div>
             <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
               <h2 className="font-semibold text-slate-800 mb-3">Cart</h2>
-              <select
-                value={customerId}
-                onChange={(e) => setCustomerId(e.target.value)}
-                className="w-full mb-3 px-3 py-2 rounded-lg border border-slate-200 text-sm"
-              >
-                <option value="">Walk-in customer</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
+              {/* Customer: autocomplete with suggestions from already-billed customers */}
+              <div className="mb-3">
+                <label className="block text-sm font-medium text-slate-600 mb-1">Customer</label>
+                {selectedCustomer ? (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                    <div className="flex justify-between items-start gap-2">
+                      <div>
+                        <p className="font-medium text-slate-800">{selectedCustomer.name}</p>
+                        {(selectedCustomer.phone || selectedCustomer.email) && (
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {[selectedCustomer.phone, selectedCustomer.email].filter(Boolean).join(" · ")}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomerId("");
+                          setCustomerQuery("");
+                          setShowCustomerSuggestions(true);
+                        }}
+                        className="text-slate-500 hover:text-slate-700 text-sm"
+                      >
+                        Change
+                      </button>
+                    </div>
+                  </div>
+                ) : newCustomerForm ? (
+                  <div className="rounded-lg border border-brand-200 bg-brand-50/50 p-3 space-y-2">
+                    <p className="text-sm font-medium text-slate-700">New customer</p>
+                    <input
+                      type="text"
+                      value={newCustomerForm.name}
+                      onChange={(e) => setNewCustomerForm((f) => f && { ...f, name: e.target.value })}
+                      placeholder="Name"
+                      className="w-full px-2 py-1.5 rounded border border-slate-200 text-sm"
+                    />
+                    <input
+                      type="text"
+                      value={newCustomerForm.phone}
+                      onChange={(e) => setNewCustomerForm((f) => f && { ...f, phone: e.target.value })}
+                      placeholder="Phone"
+                      className="w-full px-2 py-1.5 rounded border border-slate-200 text-sm"
+                    />
+                    <input
+                      type="email"
+                      value={newCustomerForm.email}
+                      onChange={(e) => setNewCustomerForm((f) => f && { ...f, email: e.target.value })}
+                      placeholder="Email"
+                      className="w-full px-2 py-1.5 rounded border border-slate-200 text-sm"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          createCustomer(newCustomerForm.name, newCustomerForm.phone, newCustomerForm.email).catch((e) =>
+                            alert(e instanceof Error ? e.message : "Failed")
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded bg-brand-600 text-white text-sm font-medium hover:bg-brand-500"
+                      >
+                        Add customer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNewCustomerForm(null)}
+                        className="px-3 py-1.5 rounded border border-slate-200 text-sm hover:bg-slate-100"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={customerQuery}
+                      onChange={(e) => {
+                        setCustomerQuery(e.target.value);
+                        setShowCustomerSuggestions(true);
+                        if (!e.target.value) setCustomerId("");
+                      }}
+                      onFocus={() => setShowCustomerSuggestions(true)}
+                      onBlur={() => setTimeout(() => setShowCustomerSuggestions(false), 180)}
+                      placeholder="Type customer name, phone or email (suggestions from billed customers)..."
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm"
+                    />
+                    {showCustomerSuggestions && (customerSuggestions.length > 0 || canAddNewCustomer) && (
+                      <ul className="absolute z-10 w-full mt-1 py-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                        {!customerQuery.trim() && (
+                          <li
+                            className="px-3 py-2 text-sm text-slate-500 hover:bg-slate-100 cursor-pointer"
+                            onMouseDown={() => {
+                              setCustomerId("");
+                              setCustomerQuery("");
+                              setShowCustomerSuggestions(false);
+                            }}
+                          >
+                            Walk-in customer
+                          </li>
+                        )}
+                        {customerSuggestions.map((c) => (
+                          <li
+                            key={c.id}
+                            className="px-3 py-2 text-sm hover:bg-brand-50 cursor-pointer flex justify-between items-center"
+                            onMouseDown={() => {
+                              setCustomerId(c.id);
+                              setCustomerQuery(c.name);
+                              setShowCustomerSuggestions(false);
+                            }}
+                          >
+                            <span className="font-medium text-slate-800">{c.name}</span>
+                            {(c.phone || c.email) && (
+                              <span className="text-xs text-slate-500 truncate max-w-[120px]">
+                                {c.phone || c.email}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                        {canAddNewCustomer && customerQuery.trim() && (
+                          <li
+                            className="px-3 py-2 text-sm text-brand-600 hover:bg-brand-50 cursor-pointer border-t border-slate-100"
+                            onMouseDown={() => {
+                              setNewCustomerForm({
+                                name: customerQuery.trim(),
+                                phone: "",
+                                email: "",
+                              });
+                              setShowCustomerSuggestions(false);
+                            }}
+                          >
+                            ➕ Add new customer: &quot;{customerQuery.trim()}&quot;
+                          </li>
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
               {cart.length === 0 ? (
                 <p className="text-slate-500 text-sm py-4">Add products from the list</p>
               ) : (
