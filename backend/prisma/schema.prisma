@@ -1,0 +1,242 @@
+// BetaMind Database Schema
+// AI-Powered Billing & Business Intelligence
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============ COMPANY & MULTI-OUTLET ============
+
+model Company {
+  id        String   @id @default(cuid())
+  name      String
+  gstin     String?  @unique
+  address   String?
+  stateCode String?  // e.g. "29" for Karnataka
+  createdAt DateTime @default(now())
+  outlets   Outlet[]
+  users     User[]
+}
+
+model Outlet {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  address     String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  invoices    Invoice[]
+  products    Product[]
+  customers   Customer[]
+  payments    Payment[]
+  stockItems  StockItem[]
+  dailyClosings DailyClosing[]
+  auditLogs   AuditLog[]
+}
+
+// ============ USERS & AUTH ============
+// Note: Using String for role (SQLite doesn't support enums). Values: ADMIN, ACCOUNTANT, STAFF
+
+model User {
+  id           String   @id @default(cuid())
+  companyId    String?
+  company      Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  outletId     String?
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         String   @default("STAFF")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  invoices     Invoice[]
+  payments     Payment[]
+  auditLogs    AuditLog[]
+}
+
+// ============ CUSTOMERS ============
+
+model Customer {
+  id        String   @id @default(cuid())
+  outletId  String
+  outlet    Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String?
+  email     String?
+  gstin     String?
+  address   String?
+  stateCode String?  // For inter-state GST
+  createdAt DateTime @default(now())
+  invoices  Invoice[]
+}
+
+// ============ PRODUCTS & INVENTORY ============
+
+model Product {
+  id                String   @id @default(cuid())
+  outletId          String
+  outlet            Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  name              String
+  sku               String?
+  barcode           String?
+  unit              String   @default("pcs")
+  price             Decimal
+  taxSlab           Decimal   @default(0)  // GST %
+  trackStock        Boolean  @default(true)
+  lowStockThreshold Int?     // Alert when stock < this (default 5)
+  createdAt         DateTime @default(now())
+  invoiceItems      InvoiceItem[]
+  stockItems        StockItem[]
+  stockMovements    StockMovement[]
+}
+
+model StockItem {
+  id          String   @id @default(cuid())
+  outletId    String
+  outlet      Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity    Int      @default(0)
+  updatedAt   DateTime @updatedAt
+  @@unique([outletId, productId])
+}
+
+// Stock movement log: every deduction (invoice) or adjustment (manual)
+model StockMovement {
+  id          String   @id @default(cuid())
+  outletId    String
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity    Int      // Signed: negative = reduction
+  type        String   // INVOICE | ADJUSTMENT
+  referenceId String?  // invoiceId when type=INVOICE
+  reason      String?  // For ADJUSTMENT
+  userId      String?
+  createdAt   DateTime @default(now())
+
+  @@index([outletId, createdAt])
+  @@index([productId])
+}
+
+// ============ INVOICES & BILLING ============
+// Note: Using String for status (SQLite). Values: DRAFT, PENDING, PAID, PARTIAL, CANCELLED
+
+model Invoice {
+  id           String        @id @default(cuid())
+  outletId     String
+  outlet       Outlet        @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  customerId   String?
+  customer     Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  createdById  String?
+  createdBy    User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  invoiceNo    String        // Auto-generated: INV-001, INV-002...
+  status       String   @default("PENDING")
+  subtotal     Decimal
+  discount     Decimal        @default(0)
+  surcharge    Decimal        @default(0)
+  taxAmount    Decimal        @default(0)
+  cgstAmount   Decimal        @default(0)
+  sgstAmount   Decimal        @default(0)
+  igstAmount   Decimal        @default(0)
+  total        Decimal
+  dueDate      DateTime?
+  isInterState Boolean  @default(false)
+  notes        String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  items        InvoiceItem[]
+  payments     Payment[]
+
+  @@unique([outletId, invoiceNo])
+  @@index([outletId, createdAt])
+  @@index([status])
+}
+
+model InvoiceItem {
+  id        String   @id @default(cuid())
+  invoiceId String
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  quantity  Int
+  unitPrice Decimal
+  taxAmount Decimal   @default(0)
+  cgstAmount Decimal  @default(0)
+  sgstAmount Decimal  @default(0)
+  igstAmount Decimal  @default(0)
+  total     Decimal
+}
+
+// ============ PAYMENTS ============
+// Note: Using String for mode (SQLite). Values: CASH, UPI, CARD, BANK, OTHER
+
+model Payment {
+  id           String      @id @default(cuid())
+  outletId     String
+  outlet       Outlet      @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  invoiceId    String
+  invoice      Invoice     @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  receivedById String?
+  receivedBy   User?       @relation(fields: [receivedById], references: [id], onDelete: SetNull)
+  amount       Decimal
+  mode         String   @default("CASH")
+  transactionId String?
+  notes        String?
+  createdAt    DateTime    @default(now())
+
+  @@index([outletId, createdAt])
+}
+
+// ============ DAILY TALLY & RECONCILIATION ============
+
+model DailyClosing {
+  id              String   @id @default(cuid())
+  outletId        String
+  outlet          Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  date            DateTime
+  expectedCash    Decimal
+  actualCash      Decimal
+  variance        Decimal
+  expectedUpi     Decimal  @default(0)
+  expectedCard    Decimal  @default(0)
+  expectedBank    Decimal  @default(0)
+  actualUpi       Decimal  @default(0)
+  actualCard      Decimal  @default(0)
+  actualBank      Decimal  @default(0)
+  varianceUpi     Decimal  @default(0)
+  varianceCard    Decimal  @default(0)
+  varianceBank    Decimal  @default(0)
+  isLocked        Boolean  @default(false)
+  closedAt        DateTime?
+  closedById      String?
+  notes           String?
+  createdAt       DateTime @default(now())
+
+  @@unique([outletId, date])
+  @@index([outletId])
+}
+
+// ============ AUDIT & FAULT TRACKING ============
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  outletId  String?
+  outlet    Outlet?  @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String
+  entityId  String?
+  oldData   String?  // JSON string
+  newData   String?  // JSON string
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([outletId, createdAt])
+  @@index([userId, createdAt])
+}
